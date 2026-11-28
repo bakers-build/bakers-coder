@@ -51,7 +51,7 @@ provider "vault" {
 data "coder_parameter" "vault_agent_template" {
   name         = "vault_agent_template"
   display_name = "Vault Agent template"
-  description  = "A Vault Agent template that renders one KEY=<base64 value> line per secret (README › Secrets). It holds paths, no secrets. Set: the box takes its secrets from Vault and ignores the token parameters below. Empty: the parameters apply."
+  description  = "A Vault Agent template that renders one KEY=value line per secret into ~/.bakers/.bakers.env (README › Secrets). It holds paths, no secrets. Set: the box takes its secrets from Vault and ignores the token parameters below. Empty: the parameters apply."
   type         = "string"
   default      = ""
   mutable      = true
@@ -300,7 +300,7 @@ data "coder_parameter" "frp_enrollment" {
 
 # The secrets the agent environment carries on a box without Vault mode. Every session on the box
 # can read them; never in coder_metadata. On a Vault box the same keys come from the rendered
-# ~/.config/bakers-coder/secrets/box.env through scripts/vault-apply.sh instead (README › Secrets).
+# ~/.bakers/.bakers.env through scripts/vault-apply.sh instead (README › Secrets).
 locals {
   secret_env = {
     BOX_GITHUB_TOKEN     = data.coder_parameter.github_token.value

@@ -49,24 +49,22 @@ check "no token: logged" has "$ROOT/out" "machine-config: no claude_oauth_token;
 # A Vault box: no parameter in the environment; the token vault-apply.sh wrote isolates the runs
 # (conductors.sh reads the same file).
 box
-mkdir -p "$HOME/.config/bakers-coder" && printf 'sk-ant-oat-vault-111' >"$HOME/.config/bakers-coder/claude-token"
+mkdir -p "$HOME/.bakers" && printf 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-vault-111\n' >"$HOME/.bakers/.bakers.env"
 run
 check "Vault token: machine-config isolates the runs" has "$CALLS" "machine-config --isolated"
 check "Vault token: not logged as missing" lacks "$ROOT/out" "no claude_oauth_token"
 check "Vault token: not in the log" lacks "$ROOT/out" sk-ant-oat-vault
 
 # A box that ran the PM bot loses it on its first start with this version (README › Retiring the PM
-# bot): the compose project goes, then ~/.pm-bot and its env file, with one line. A second start is silent.
+# bot): the compose project goes, then ~/.pm-bot, with one line. A second start is silent.
 box
 fake docker '[ "$1" = ps ] && [ -e "$FAKE/bot-up" ] && echo c0ffee; [ "$1" = compose ] && rm -f "$FAKE/bot-up"; true'
 touch "$FAKE/bot-up"
-mkdir -p "$HOME/.pm-bot/data" "$HOME/.config/bakers-coder/secrets"
+mkdir -p "$HOME/.pm-bot/data"
 echo SLACK_BOT_TOKEN=xoxb-1 >"$HOME/.pm-bot/data/.env"
-echo x >"$HOME/.config/bakers-coder/secrets/pm-bot.env"
 run
 check "old bot: its compose project goes down" has "$CALLS" "docker compose -p pm-bot down --remove-orphans"
 check "old bot: ~/.pm-bot is deleted" test ! -e "$HOME/.pm-bot"
-check "old bot: its env file is deleted" test ! -e "$HOME/.config/bakers-coder/secrets/pm-bot.env"
 check "old bot: one line" test "$(grep -c '^cleanup: ' "$ROOT/out")" -eq 1
 : >"$CALLS"
 run

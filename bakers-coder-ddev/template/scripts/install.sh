@@ -13,7 +13,6 @@ BIN="${BAKERS_CODER_BIN:-/usr/local/bin}"
 bash "$S/vault-agent.sh"
 bash "$S/vault-apply.sh" git
 bash "$S/vault-apply.sh" bakers
-bash "$S/vault-apply.sh" claude
 bash "$S/vault-apply.sh" ddev
 bash "$S/projects.sh"
 
@@ -22,10 +21,10 @@ frp=$(bash "$S/vault-apply.sh" frp)
 echo "$frp"
 zone=$(sed -n 's/^frp: configured for //p' <<<"$frp")
 # Runs are isolated (runtime-docker builds bakers' run image on the box at the first run) exactly
-# when the conductors get a Claude token: on a Vault box the file vault-apply.sh wrote, otherwise
-# claude_oauth_token. Without one machine-config keeps the fallback permissions (README › Claude permissions).
+# when the conductors get a Claude token: on a Vault box CLAUDE_CODE_OAUTH_TOKEN in
+# ~/.bakers/.bakers.env, which they read themselves, otherwise claude_oauth_token. Without one machine-config keeps the fallback permissions (README › Claude permissions).
 isolated=""
-if [ -s "$HOME/.config/bakers-coder/claude-token" ] || [ -n "${BOX_CLAUDE_OAUTH_TOKEN:-}" ]; then
+if grep -qE '^(export +)?CLAUDE_CODE_OAUTH_TOKEN=.' "$HOME/.bakers/.bakers.env" 2>/dev/null || [ -n "${BOX_CLAUDE_OAUTH_TOKEN:-}" ]; then
   isolated=1
 else
   echo "machine-config: no claude_oauth_token; runs not isolated"
@@ -51,7 +50,7 @@ bash "$BIN/bakers-conductors" || true
 # delete this block once every box runs this version. Silent on a box without it.
 if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=pm-bot 2>/dev/null)" ] || [ -e "$HOME/.pm-bot" ]; then
   docker compose -p pm-bot down --remove-orphans >/dev/null 2>&1
-  rm -rf "$HOME/.pm-bot" "$HOME/.config/bakers-coder/secrets/pm-bot.env"
+  rm -rf "$HOME/.pm-bot"
   echo "cleanup: retired PM bot removed"
 fi
 # Every consumer is applied: the agent's hooks run from now on, and a render that changed during the

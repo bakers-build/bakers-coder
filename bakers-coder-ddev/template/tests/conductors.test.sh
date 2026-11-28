@@ -251,47 +251,18 @@ BOX_CLAUDE_OAUTH_TOKEN=sk-ant-oat-test-999 run true
 check "not isolated: oven start runs" has "$FAKE/env" "oven start"
 check "not isolated: no call sees the token" lacks "$FAKE/env" sk-ant-oat-test
 
-# On a Vault box the Claude token comes from ~/.config/bakers-coder/claude-token (vault-apply.sh). It
-# wins over the parameter and, like it, reaches oven start only while the runs are isolated (INFRA-7).
-vault_token() { mkdir -p "$HOME/.config/bakers-coder" && printf 'sk-ant-oat-vault-111' >"$HOME/.config/bakers-coder/claude-token"; }
+# On a Vault box the token is in ~/.bakers/.bakers.env, which the conductor reads itself: the start
+# script hands it nothing.
 box
 isolated
-cat >"$FAKE_BIN/bakers.env" <<'EOS'
-echo "$1 $2 claude=${CLAUDE_CODE_OAUTH_TOKEN:-} box=${BOX_CLAUDE_OAUTH_TOKEN:-}" >>"$FAKE/env"
-EOS
-log_env
-vault_token
-BOX_CLAUDE_OAUTH_TOKEN=sk-ant-oat-param-222 run true
-check "Vault token: oven start sees it" has "$FAKE/env" "oven start claude=sk-ant-oat-vault-111 box="
-check "Vault token: wins over the parameter" lacks "$FAKE/env" sk-ant-oat-param
-check "Vault token: not in the log" lacks "$ROOT/out" sk-ant-oat-vault
-box
 cat >"$FAKE_BIN/bakers.env" <<'EOS'
 echo "$1 $2 claude=${CLAUDE_CODE_OAUTH_TOKEN:-}" >>"$FAKE/env"
 EOS
 log_env
-vault_token
+printf 'CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-vault-111\n' >"$HOME/.bakers/.bakers.env"
 run true
-check "Vault token, not isolated: no call sees it" lacks "$FAKE/env" sk-ant-oat-vault
-
-# --restart CHECKOUT (health.sh conductor-loop after a token change): one forced start that gets
-# the token by the same rule, and no cancel of the box's runs.
-box
-isolated
-cat >"$FAKE_BIN/bakers.env" <<'EOS'
-echo "$1 $2 claude=${CLAUDE_CODE_OAUTH_TOKEN:-}" >>"$FAKE/env"
-EOS
-log_env
-vault_token
-bash "$SCRIPTS/conductors.sh" --restart "$HOME/projects/site" >"$ROOT/out" 2>&1 </dev/null
-check "restart: exits 0" test $? -eq 0
-check "restart: forced start" has "$CALLS" "bakers oven start --force --no-update-check"
-check "restart: the start sees the token" has "$FAKE/env" "oven start claude=sk-ant-oat-vault-111"
-check "restart: no cancel" lacks "$CALLS" bakers_run_cancel
-check "restart: token not in argv" lacks "$CALLS" sk-ant-oat-vault
-fake bakers 'exit 1'
-bash "$SCRIPTS/conductors.sh" --restart "$HOME/projects/site" >/dev/null 2>&1 </dev/null
-check "restart: a failed start exits 1" test $? -eq 1
+check "Vault box: oven start runs" has "$FAKE/env" "oven start claude="
+check "Vault box: the start script passes no token" lacks "$FAKE/env" sk-ant-oat-vault
 
 # AC-6: the box's machine takes ticket assignments (README › Conductor autostart › Assignment). A
 # machine on forbid gets one PATCH to allow, as its owner, with the bearer on curl's stdin only.

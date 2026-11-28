@@ -6,8 +6,9 @@
 # This writes the agent's config and starts it detached:
 #   - it unwraps the secret-id (only one wrapped for auth/approle/role/<role>/secret-id), logs in
 #     and keeps its token, renewed, in ~/.vault-token (0600);
-#   - it renders the template into ~/.config/bakers-coder/secrets/box.env (0600), re-reads Vault
-#     every 2 minutes and runs `vault-apply.sh --hook all` when the file changes.
+#   - it renders the template into ~/.bakers/.bakers.env (0600), the secrets file bakers reads
+#     itself, re-reads Vault every 2 minutes and runs `vault-apply.sh --hook all` when it changes.
+# The file of an earlier start stays until the new render replaces it, so a slow Vault takes nothing away.
 # It waits up to VAULT_RENDER_WAIT seconds (60) for the first render, then install.sh applies every
 # consumer itself; hooks wait until its last step, `vault-apply.sh --ready`. One line in the startup log:
 #   vault: signed in as <role>
@@ -18,14 +19,11 @@
 set -uo pipefail
 
 S="$(cd "$(dirname "$0")" && pwd)"
-SECRETS="$HOME/.config/bakers-coder/secrets"
+ENV_FILE="$HOME/.bakers/.bakers.env"
 STATE="${BAKERS_VAULT_STATE:-${TMPDIR:-/tmp}/bakers-vault}"
 WAIT="${VAULT_RENDER_WAIT:-60}"
 
 if [ -z "${VAULT_ROLE_ID:-}" ]; then
-  # Files an earlier start as a Vault box rendered; vault-apply.sh ignores them, but they hold tokens.
-  # The Claude token from Vault goes too: the parameter's applies (conductors.sh).
-  rm -rf "$SECRETS" "$HOME/.config/bakers-coder/claude-token"
   echo "vault: off (not a Vault box)"
   exit 0
 fi
@@ -35,8 +33,9 @@ if [ -z "${VAULT_WRAPPED_SECRET_ID:-}" ]; then
   exit 0
 fi
 
-rm -rf "$SECRETS"
-mkdir -p "$SECRETS" && chmod 700 "$SECRETS"
+mkdir -p "$HOME/.bakers" && chmod 700 "$HOME/.bakers"
+# The agent writes it at each login: its presence below means this start's login.
+rm -f "$HOME/.vault-token"
 # Hooks wait until install.sh has applied the first render (vault-apply.sh).
 touch "$STATE/initial"
 (umask 077 && printf '%s' "$VAULT_ROLE_ID" >"$STATE/role-id" && printf '%s' "$VAULT_WRAPPED_SECRET_ID" >"$STATE/secret-id")
@@ -71,7 +70,7 @@ template_config {
 
 template {
   source      = "$STATE/box.ctmpl"
-  destination = "$SECRETS/box.env"
+  destination = "$ENV_FILE"
   perms       = "0600"
   exec {
     command = ["bash", "$S/vault-apply.sh", "--hook", "all"]
@@ -84,7 +83,7 @@ setsid nohup vault agent -config="$STATE/agent.hcl" >"$STATE/agent.log" 2>&1 </d
 
 result="no render in ${WAIT}s"
 for _ in $(seq "$WAIT"); do
-  if [ -e "$SECRETS/box.env" ]; then
+  if [ -s "$HOME/.vault-token" ] && [ -e "$ENV_FILE" ]; then
     result="signed in as $VAULT_ROLE"
     break
   fi

@@ -43,41 +43,6 @@ H conductor-once
 check "accepted again: item unchanged" test "$(H conductor)" = "site online"
 rm -rf "$HOME/projects"/*
 
-# A changed Claude token (vault-apply.sh claude) marks a checkout; the loop restarts its conductor once
-# no process works in one of its run worktrees (INFRA-7 AC1).
-setup
-export BAKERS_HEALTH_DIR="$ROOT/health" PROC_ROOT="$ROOT/proc"
-fake bakers 'case "$*" in "oven status") printf "x\t%s\tmore\n" "$(cat .status)" ;; esac'
-fake timeout 'shift; exec "$@"'
-site="$HOME/projects/site"
-mkdir -p "$site/.bakers" "$site/.bakers-worktrees/feat-x" "$PROC_ROOT/100" "$PROC_ROOT/200"
-touch "$site/.bakers/project.config.js"
-echo online >"$site/.status"
-mkdir -p "$BAKERS_HEALTH_DIR/restart-pending" && echo "$site" >"$BAKERS_HEALTH_DIR/restart-pending/site"
-ln -s / "$PROC_ROOT/100/cwd"
-ln -s "$site/.bakers-worktrees/feat-x" "$PROC_ROOT/200/cwd" # an agent working in a run worktree
-H conductor-once
-check "run active: no restart" lacks "$CALLS" "oven start"
-check "run active: restart pending shown" test "$(H conductor)" = "site online (restart pending)"
-rm "$PROC_ROOT/200/cwd" && ln -s "$HOME" "$PROC_ROOT/200/cwd"
-# The restart goes through bakers-conductors, which hands the Claude token to an isolated conductor.
-# On the box it is 0744 root (template.tf, executable = true) and the loop runs as coder: no execute
-# bit for the caller, so the test's fake has none either (INFRA-22).
-export BAKERS_CODER_BIN="$FAKE_BIN"
-fake bakers-conductors
-chmod 0644 "$FAKE_BIN/bakers-conductors"
-H conductor-once
-check "idle: conductor restarted through bakers-conductors" grep -qxF "bakers-conductors --restart $site" "$CALLS"
-check "idle: marker cleared" test ! -e "$BAKERS_HEALTH_DIR/restart-pending/site"
-check "idle: no longer pending" test "$(H conductor)" = "site online"
-: >"$CALLS"
-echo offline >"$site/.status"
-echo "$site" >"$BAKERS_HEALTH_DIR/restart-pending/site"
-H conductor-once
-check "offline conductor: not started (it takes the token when started)" lacks "$CALLS" "bakers-conductors"
-check "offline conductor: marker cleared" test ! -e "$BAKERS_HEALTH_DIR/restart-pending/site"
-unset PROC_ROOT
-
 # Vault: the agent's login and the token's 32-day limit (INFRA-7 AC3).
 setup
 export BAKERS_VAULT_STATE="$ROOT/state" VAULT_ROLE_ID=role-1 VAULT_WRAPPED_SECRET_ID=wrap-1
@@ -132,7 +97,7 @@ check "asks Claude Code's usage endpoint" has "$CALLS" "https://api.anthropic.co
 check "sends Claude Code's beta header" has "$CALLS" "anthropic-beta: oauth-2025-04-20"
 check "the header comes as a curl config on stdin" has "$CALLS" "--config -"
 check "parameter token in the Authorization header" has "$STDIN_LOG" "Authorization: Bearer sk-ant-oat-param-222"
-mkdir -p "$HOME/.config/bakers-coder" && printf 'sk-ant-oat-vault-333' >"$HOME/.config/bakers-coder/claude-token"
+mkdir -p "$HOME/.bakers" && printf 'OTHER=1\nCLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-vault-333\n' >"$HOME/.bakers/.bakers.env"
 : >"$STDIN_LOG"
 H claude-once
 check "Vault token file wins over the parameter" has "$STDIN_LOG" "Authorization: Bearer sk-ant-oat-vault-333"

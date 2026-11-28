@@ -10,6 +10,7 @@ cp "$cfg" "$(dirname "$CALLS")/agent.hcl"
 case "${FAKE_VAULT:-render}" in
   render)
     echo "auth.handler: authentication successful, sending token to sinks"
+    echo token >"$HOME/.vault-token"
     sed -n "s/^ *destination *= *\"\(.*\)\"$/\1/p" "$cfg" | while read -r d; do mkdir -p "$(dirname "$d")"; : >"$d"; done ;;
   fail) echo "auth.handler: error authenticating: error=\"error unwrapping secret ID\"" ;;
 esac'
@@ -19,14 +20,14 @@ start() {
   fake vault "$VAULT_FAKE"
   export BAKERS_VAULT_STATE="$ROOT/state"
   export VAULT_ADDR=https://vault.example VAULT_ROLE=member-anna VAULT_ROLE_ID=role-id-1 VAULT_WRAPPED_SECRET_ID=wrap-token-123
-  export VAULT_AGENT_TEMPLATE='{{ with secret "secret/data/x/anna" }}BOX_GITLAB_TOKEN={{ .Data.data.t | base64Encode }}{{ end }}'
+  export VAULT_AGENT_TEMPLATE='{{ with secret "secret/data/x/anna" }}BOX_GITLAB_TOKEN={{ .Data.data.t }}{{ end }}'
 }
 CFG() { echo "$ROOT/agent.hcl"; }
-SECRETS="/.config/bakers-coder/secrets"
+ENV_FILE="/.bakers/.bakers.env"
 
 # A Vault box: the agent logs in with the wrapped secret-id and renders the given template into one private file.
 start
-mkdir -p "$HOME$SECRETS" && echo stale >"$HOME$SECRETS/old.env"
+mkdir -p "$HOME/.bakers" && echo OLD=1 >"$HOME$ENV_FILE" && echo old >"$HOME/.vault-token"
 bash "$SCRIPTS/vault-agent.sh" >"$ROOT/out"
 check "starts the agent with its config" has "$CALLS" "vault agent -config=$ROOT/state/agent.hcl"
 check "detached in its own session" has "$CALLS" "setsid nohup vault agent"
@@ -43,11 +44,10 @@ check "Vault address" has "$(CFG)" 'address = "https://vault.example"'
 check "static secrets re-read every 2 minutes" has "$(CFG)" 'static_secret_render_interval = "2m"'
 check "one template" test "$(grep -c '^template {' "$(CFG)")" -eq 1
 check "rendered file private" has "$(CFG)" 'perms       = "0600"'
-check "renders box.env" has "$(CFG)" "destination = \"$HOME$SECRETS/box.env\""
+check "renders bakers' secrets file" has "$(CFG)" "destination = \"$HOME$ENV_FILE\""
 check "runs the hook for every consumer" has "$(CFG)" '"--hook", "all"'
 check "the template is the one the workspace was given" test "$(cat "$ROOT/state/box.ctmpl")" = "$VAULT_AGENT_TEMPLATE"
 check "the config names no Vault path of its own" lacks "$(CFG)" 'secret/'
-check "stale rendered files removed" test ! -e "$HOME$SECRETS/old.env"
 check "logged" has "$ROOT/out" "vault: signed in as member-anna"
 check "hooks wait for install.sh (vault-apply.sh --ready)" test -e "$ROOT/state/initial"
 check "no wrapping token in argv" lacks "$CALLS" wrap-token
@@ -60,10 +60,12 @@ FAKE_VAULT=fail VAULT_RENDER_WAIT=30 bash "$SCRIPTS/vault-agent.sh" >"$ROOT/out"
 check "unusable secret-id logged" has "$ROOT/out" "vault: secret-id unusable, restart the workspace"
 check "unusable secret-id: hooks still wait for install.sh" test -e "$ROOT/state/initial"
 
-# No render in time: logged, the start goes on with the parameters.
+# No login in time: logged, and the file an earlier start rendered stays, so nothing is signed out.
 start
+mkdir -p "$HOME/.bakers" && echo OLD=1 >"$HOME$ENV_FILE" && echo old >"$HOME/.vault-token"
 FAKE_VAULT=silent VAULT_RENDER_WAIT=1 bash "$SCRIPTS/vault-agent.sh" >"$ROOT/out"
 check "no render logged" has "$ROOT/out" "vault: no render in 1s"
+check "no render: the earlier file stays" test "$(cat "$HOME$ENV_FILE")" = OLD=1
 
 # install.sh lifts the marker after its last apply, so no first-render hook overlaps a step (INFRA-7 F2).
 line() { grep -n "$1" "$SCRIPTS/install.sh" | tail -1 | cut -d: -f1; }
@@ -75,15 +77,13 @@ VAULT_WRAPPED_SECRET_ID='' bash "$SCRIPTS/vault-agent.sh" >"$ROOT/out"
 check "no secret-id: logged" has "$ROOT/out" "vault: secret-id unusable, restart the workspace"
 check "no secret-id: no agent" lacks "$CALLS" "vault agent"
 
-# Not a Vault box: no agent, and files an earlier Vault start rendered are removed.
+# Not a Vault box: no agent; bakers' secrets file is the operator's and stays.
 start
 unset VAULT_ROLE_ID VAULT_WRAPPED_SECRET_ID
-mkdir -p "$HOME$SECRETS" && echo stale >"$HOME$SECRETS/git.env"
-echo stale >"$HOME/.config/bakers-coder/claude-token"
+mkdir -p "$HOME/.bakers" && echo MINE=1 >"$HOME$ENV_FILE"
 bash "$SCRIPTS/vault-agent.sh" >"$ROOT/out"
 check "no Vault box: off" has "$ROOT/out" "vault: off"
-check "no Vault box: the Vault Claude token removed (the parameter applies)" test ! -e "$HOME/.config/bakers-coder/claude-token"
 check "no Vault box: no agent" lacks "$CALLS" vault
-check "no Vault box: rendered files removed" test ! -e "$HOME$SECRETS"
+check "no Vault box: secrets file untouched" test "$(cat "$HOME$ENV_FILE")" = MINE=1
 
 finish

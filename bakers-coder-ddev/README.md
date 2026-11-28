@@ -8,29 +8,33 @@ and `bakers` in.
 
 The template knows no Vault path. A workspace gets its secrets one of two ways:
 
-- **Vault Agent template** (parameter `vault_agent_template`). The box logs in to Vault, renders
-  the template into `~/.config/bakers-coder/secrets/box.env` and applies it. It re-reads Vault
-  every 2 minutes; a changed token is applied without a restart. No secret is in the workspace's
-  environment.
+- **Vault Agent template** (parameter `vault_agent_template`). The box logs in to Vault and
+  renders the template into `~/.bakers/.bakers.env`, the secrets file bakers reads itself. It
+  re-reads Vault every 2 minutes; a changed token is applied without a restart. No secret is in the
+  workspace's environment.
 - **Parameters** (`gitlab_token`, `github_token`, …), when no template is given.
 
-The template you pass renders one `KEY=<base64 value>` line per secret:
+The template you pass renders one `KEY=value` line per secret, in
+[bakers' format](https://bakers.build/configuration/machine#secrets-file):
 
 ```text
 {{ with secret "secret/data/some/path" }}
-BOX_GITLAB_TOKEN={{ .Data.data.gitlab_token | base64Encode }}
+BOX_GITLAB_TOKEN={{ .Data.data.gitlab_token }}
+CLAUDE_CODE_OAUTH_TOKEN={{ .Data.data.claude_token }}
 {{ end }}
 ```
 
-| Key | Used for |
+| Key | Who uses it |
 | --- | --- |
-| `BOX_GITLAB_TOKEN`, `BOX_GITHUB_TOKEN` | `glab`, `gh` and git credentials |
-| `BAKERS_CLIENT_SECRET` | the bakers.build sign-in |
-| `BOX_FRP_ENROLLMENT`, `FRP_*` | preview links |
-| `DDEV_WEB_<NAME>` | `NAME` in every project's web container |
-| `CLAUDE_CODE_OAUTH_TOKEN` | isolated Claude runs |
+| `BOX_GITLAB_TOKEN`, `BOX_GITHUB_TOKEN` | the box: `glab`, `gh` and git credentials |
+| `BAKERS_CLIENT_SECRET` | the box: the bakers.build sign-in |
+| `BOX_FRP_ENROLLMENT`, `FRP_*` | the box: preview links |
+| `DDEV_WEB_<NAME>` | the box: `NAME` in every project's web container |
+| anything else, e.g. `CLAUDE_CODE_OAUTH_TOKEN` | bakers: its conductors read the file and restart themselves when it changes |
 
-Other keys are ignored. The template holds paths, never secrets.
+The template holds paths, never secrets. On a Vault box the render replaces a hand-written
+`~/.bakers/.bakers.env`. A box that leaves Vault mode keeps the last rendered file; delete it by
+hand.
 
 ### What limits a box
 
@@ -130,7 +134,7 @@ A malformed string writes nothing and logs `frp: enrollment malformed`, a malfor
 
 **Isolated runs (the default once set up):** every agent run starts in its own container (`@bakers-build/addon-runtime-docker`) in the box's own Docker, and runs with `permissions: { mode: 'yolo' }`: no permission prompt, no allowlist, no denials. The container is the boundary, not Claude's rules. The image is bakers' own run image: the template sets no `image`, so runtime-docker builds it on the box at the first run of each agent (that first run takes longer) and reuses it afterwards. A bakers upgrade brings its new image. The box needs a bakers release whose run image carries Claude Code, Codex and Playwright with Chromium. It takes two things:
 
-1. The Claude token: on a Vault box the key `CLAUDE_CODE_OAUTH_TOKEN` of its template ([Secrets](#secrets)), which `vault-apply.sh` keeps in `~/.config/bakers-coder/claude-token`; otherwise the workspace parameter **Agents: Claude OAuth token** (`claude_oauth_token`, masked; from `claude setup-token`). runtime-docker hands a run its agent's credential from the conductor's environment, so the token goes to `bakers oven start` only, as `CLAUDE_CODE_OAUTH_TOKEN` ([`scripts/conductors.sh`](scripts/conductors.sh)). Sessions see it only as `BOX_CLAUDE_OAUTH_TOKEN` (on a Vault box only in that file), never under Claude's own variable. Without it the runs are not isolated. `bakers-conductors` passes it only while `~/.bakers/machine.config.js` holds the runtime-docker entry, so a box whose runs are not isolated (no token, or a hand-written config without that entry) never hands it to a conductor. Codex keeps its `codex login` (`~/.codex/auth.json`, shared into the run by addon-codex).
+1. The Claude token: on a Vault box the key `CLAUDE_CODE_OAUTH_TOKEN` of its template ([Secrets](#secrets)), which the conductors read from `~/.bakers/.bakers.env` themselves; otherwise the workspace parameter **Agents: Claude OAuth token** (`claude_oauth_token`, masked; from `claude setup-token`). runtime-docker hands a run its agent's credential from the conductor's environment, so the token goes to `bakers oven start` only, as `CLAUDE_CODE_OAUTH_TOKEN` ([`scripts/conductors.sh`](scripts/conductors.sh)). Sessions see it only as `BOX_CLAUDE_OAUTH_TOKEN` (on a Vault box only in that file), never under Claude's own variable. Without it the runs are not isolated. `bakers-conductors` passes it only while `~/.bakers/machine.config.js` holds the runtime-docker entry, so a box whose runs are not isolated (no token, or a hand-written config without that entry) never hands it to a conductor. Codex keeps its `codex login` (`~/.codex/auth.json`, shared into the run by addon-codex).
 2. With the token, [`scripts/install.sh`](scripts/install.sh) runs `machine-config.mjs --isolated`, which writes the runtime entry `{ use: '@bakers-build/addon-runtime-docker', with: { network: 'host' } }`, `permissions: { mode: 'yolo' }` and plain Claude and Codex entries, replacing the fallback lines, or the image-pinned runtime line, of an older start.
 
 A conductor you start by hand (`bakers oven start` in a shell) has no `CLAUDE_CODE_OAUTH_TOKEN`, and its Claude runs fail with runtime-docker's credential hint. Restart conductors with `bash /usr/local/bin/bakers-conductors`: it passes the token only while the runs are isolated. It first cancels every active run of this box, as on a [box start](#box-start-cancels-runs), so run it only when no run should survive. Do not prefix `CLAUDE_CODE_OAUTH_TOKEN=$BOX_CLAUDE_OAUTH_TOKEN` yourself, because on a box without the runtime-docker entry that hands the token to runs that are not isolated.
@@ -164,11 +168,11 @@ The workspace page in the Coder dashboard shows three items besides `coder stat`
 
 | Item | Shows | Refresh |
 |---|---|---|
-| Conductor | `<checkout> <status>` per conductor checkout, from a snapshot a background loop takes every 30 s with `bakers oven status` (at most 20 s each); `unknown` when the snapshot is older than 90 s; `(restart pending)` while a [changed Claude token](#secrets) waits for the conductor's runs; `(refused: <server detail>)` while the newest claim in the checkout's `.bakers/log.txt` was refused (`claims refused by the server`, e.g. HTTP 426 when the image's bakers is below the server's minimum), until `claims accepted again` | 30 s |
+| Conductor | `<checkout> <status>` per conductor checkout, from a snapshot a background loop takes every 30 s with `bakers oven status` (at most 20 s each); `unknown` when the snapshot is older than 90 s; `(refused: <server detail>)` while the newest claim in the checkout's `.bakers/log.txt` was refused (`claims refused by the server`, e.g. HTTP 426 when the image's bakers is below the server's minimum), until `claims accepted again` | 30 s |
 | Vault | `signed in (restart within Nd)`; `vault: token expires in Nh, restart the workspace` 3 days before the token's 32-day maximum; `vault: secret-id unusable, restart the workspace` when the agent cannot log in; `down (agent stopped)`; `off (not a Vault box)` ([Secrets](#secrets)) | 60 s |
 | Claude | the agents' subscription usage, as `/usage` shows it: `5h 37 % (resets 14:00), 7d 53 % (resets Fri 09:00)`, whole percentages, reset times in Berlin time, `–` for a window the answer lacks. From a snapshot a background loop takes every 5 min; `off (no token)` when the box has no Claude token (no request is made); `n/a (token cannot read usage)` for a token without the `user:profile` scope, which a `claude setup-token` token lacks (`403 permission_error`; the loop then asks hourly); `unknown (rate limited)` after a `429` (the loop waits the answer's `Retry-After` when that is longer than 5 min); `unknown (<HTTP status>)` for another refused call, for example `401` for a dead token; `unknown (no answer)` when the call fails or takes over 5 s; `unknown (bad answer)` when the answer cannot be read; `unknown (no status yet)` before the loop's first snapshot; `unknown (no status for Ns)` once the snapshot is 5 min older than the loop's wait (10 min normally, 65 min after `n/a`, `Retry-After` plus 5 min after a `429`; the wait is in `/tmp/bakers-health/claude.wait`). An `unknown` never keeps the last percentages | 60 s |
 
-The Claude item uses the conductors' token ([Secrets](#secrets)): `~/.config/bakers-coder/claude-token` when it is non-empty (`vault-apply.sh` writes it on a Vault box), else the parameter `claude_oauth_token`. The token goes to `curl` in the `Authorization` header through stdin, so it is never in a process's arguments, the snapshot or a log. The endpoint (`api.anthropic.com/api/oauth/usage` with `anthropic-beta: oauth-2025-04-20`) is the undocumented one Claude Code's `/usage` reads; it is pinned at the top of `scripts/health.sh`.
+The Claude item uses the conductors' token ([Secrets](#secrets)): `CLAUDE_CODE_OAUTH_TOKEN` of `~/.bakers/.bakers.env` when it is set (a Vault box), else the parameter `claude_oauth_token`. The token goes to `curl` in the `Authorization` header through stdin, so it is never in a process's arguments, the snapshot or a log. The endpoint (`api.anthropic.com/api/oauth/usage` with `anthropic-beta: oauth-2025-04-20`) is the undocumented one Claude Code's `/usage` reads; it is pinned at the top of `scripts/health.sh`.
 
 
 ## Logs

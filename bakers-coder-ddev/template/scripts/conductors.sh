@@ -25,20 +25,15 @@
 # bakers creates the machine on its conductor's first heartbeat, so on a new box this step follows
 # the conductor's start; a checkout retried in the background takes it with it, after its retry
 # (that line goes to the retry log).
-# The Claude token (on a Vault box ~/.config/bakers-coder/claude-token, which vault-apply.sh writes;
-# otherwise the parameter claude_oauth_token, BOX_CLAUDE_OAUTH_TOKEN) reaches `bakers oven start`
-# only, as CLAUDE_CODE_OAUTH_TOKEN: runtime-docker hands it to each run's environment (README ›
+# On a Vault box the conductors read the Claude token themselves, from ~/.bakers/.bakers.env, and
+# restart themselves when it changes. Otherwise the parameter claude_oauth_token
+# (BOX_CLAUDE_OAUTH_TOKEN) reaches `bakers oven start` only, as CLAUDE_CODE_OAUTH_TOKEN: runtime-docker hands it to each run's environment (README ›
 # Claude permissions). No other call sees it. Without the runtime-docker entry in the machine config
 # (runs not isolated) no conductor gets it.
-# `bakers-conductors --restart <checkout>` (health.sh, after a token change) only restarts that
-# checkout's conductor with `bakers oven start --force`, by the same token rule; exit 1 on failure.
 set -uo pipefail
 
 claude_token="${BOX_CLAUDE_OAUTH_TOKEN:-}"
 unset BOX_CLAUDE_OAUTH_TOKEN
-# Vault wins over the parameter (README › Secrets).
-vault_token="$HOME/.config/bakers-coder/claude-token"
-[ ! -f "$vault_token" ] || claude_token=$(cat "$vault_token")
 
 # isolated: the machine config holds the runtime-docker entry. Without it runs are not isolated
 # (fallback permissions), so no conductor gets the token, also on a restart by hand from a session.
@@ -51,16 +46,6 @@ isolated() {
     "$HOME/.bakers/machine.config.js" >/dev/null 2>&1
 }
 [ -z "$claude_token" ] || isolated || claude_token=""
-
-if [ "${1:-}" = --restart ]; then
-  cd "${2:?usage: bakers-conductors --restart <checkout>}" || exit 1
-  if [ -n "$claude_token" ]; then
-    CLAUDE_CODE_OAUTH_TOKEN=$claude_token bakers oven start --force --no-update-check </dev/null >/dev/null 2>&1 || exit 1
-  else
-    bakers oven start --force --no-update-check </dev/null >/dev/null 2>&1 || exit 1
-  fi
-  exit 0
-fi
 
 RETRY_SECONDS="${BAKERS_CONDUCTOR_RETRY_SECONDS:-30}"
 RETRY_FOR="${BAKERS_CONDUCTOR_RETRY_FOR:-720}"

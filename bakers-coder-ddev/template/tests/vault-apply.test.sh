@@ -2,18 +2,17 @@
 # vault-apply.sh: each consumer reads its keys of the file the Vault Agent rendered and runs its step (INFRA-7 AC1, AC7).
 source "$(dirname "$0")/lib.sh"
 
-b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
-SECRETS() { echo "$HOME/.config/bakers-coder/secrets"; }
-# secret CONSUMER KEY=VALUE…: sets that consumer's lines of the rendered box.env, values base64 as
-# a Vault Agent template writes them; other consumers' lines stay.
+ENV_FILE() { echo "$HOME/.bakers/.bakers.env"; }
+# secret CONSUMER KEY=VALUE…: sets that consumer's lines of the rendered ~/.bakers/.bakers.env;
+# other consumers' lines stay.
 secret() {
   local part kv
-  mkdir -p "$(SECRETS)" "$ROOT/parts"
+  mkdir -p "$HOME/.bakers" "$ROOT/parts"
   part="$ROOT/parts/$1"
   shift
   : >"$part"
-  for kv in "$@"; do printf '%s=%s\n' "${kv%%=*}" "$(b64 "${kv#*=}")" >>"$part"; done
-  cat "$ROOT"/parts/* >"$(SECRETS)/box.env"
+  for kv in "$@"; do printf '%s\n' "$kv" >>"$part"; done
+  cat "$ROOT"/parts/* >"$(ENV_FILE)"
 }
 A() { bash "$SCRIPTS/vault-apply.sh" "$@"; }
 vault_box() { export VAULT_ROLE_ID=role-1 VAULT_ROLE=member-rk; }
@@ -50,7 +49,7 @@ fake gh
 fake glab
 fake ddev
 fake pkill
-for c in git bakers frp ddev claude; do
+for c in git bakers frp ddev; do
   A "$c" >"$ROOT/out"
   check "no render: $c kept" has "$ROOT/out" "$c: kept (no Vault render)"
 done
@@ -111,44 +110,6 @@ fake frpc
 secret frp FRP_SERVER=frps.example FRP_PORT=7000 FRP_ZONE=preview.example FRP_TOKEN=t
 BOX_FRP_USER=rk-box A frp >/dev/null
 check "frp: the start stops no frpc" lacks "$CALLS" pkill
-
-# claude: the token lands in ~/.config/bakers-coder/claude-token (0600), which conductors.sh reads
-# for isolated runs; a hook marks the conductors for a restart. ~/.bakers/.bakers.env is not touched.
-setup
-vault_box
-export BAKERS_HEALTH_DIR="$ROOT/health"
-TOKEN_FILE="$HOME/.config/bakers-coder/claude-token"
-mkdir -p "$HOME/.bakers" "$HOME/projects/site/.bakers" "$HOME/projects/plain" "$(dirname "$TOKEN_FILE")"
-touch "$HOME/projects/site/.bakers/project.config.js"
-printf 'OTHER=1\n' >"$HOME/.bakers/.bakers.env"
-printf 'old' >"$TOKEN_FILE"
-secret claude CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-new-888
-A --hook claude >"$ROOT/out"
-check "claude: token written" test "$(cat "$TOKEN_FILE")" = sk-ant-oat-new-888
-check "claude: file private" test "$(mode "$TOKEN_FILE")" = "-rw-------"
-check "claude: .bakers.env untouched" test "$(cat "$HOME/.bakers/.bakers.env")" = OTHER=1
-check "claude: conductor checkout marked" test "$(cat "$ROOT/health/restart-pending/site")" = "$HOME/projects/site"
-check "claude: checkout without conductor not marked" test ! -e "$ROOT/health/restart-pending/plain"
-check "claude: no token in the log" lacks "$ROOT/out" sk-ant
-rm -rf "$ROOT/health"
-rm -rf "$ROOT/tmp/bakers-vault"
-A --hook claude >"$ROOT/out"
-check "claude: unchanged token marks nothing" test ! -e "$ROOT/health/restart-pending/site"
-secret claude CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-newer-999
-A claude >/dev/null
-check "claude: at start the token is written" test "$(cat "$TOKEN_FILE")" = sk-ant-oat-newer-999
-check "claude: at start no restart marker (the conductors start after it)" test ! -e "$ROOT/health/restart-pending/site"
-# Vault holds no token any more: the file goes, and a hook restarts the conductors without it.
-secret claude CLAUDE_CODE_OAUTH_TOKEN=
-A --hook claude >"$ROOT/out"
-check "claude: no token in Vault removes the file" test ! -e "$TOKEN_FILE"
-check "claude: removal logged" has "$ROOT/out" "claude: token removed"
-check "claude: removal marks the conductors" test -e "$ROOT/health/restart-pending/site"
-# Off a Vault box the step writes nothing.
-setup
-unset VAULT_ROLE_ID VAULT_ROLE
-CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat-param A claude >"$ROOT/out"
-check "claude off a Vault box: no file" test ! -e "$HOME/.config/bakers-coder/claude-token"
 
 # The agent's first render runs every hook; while install.sh still applies them, hooks do nothing.
 setup
@@ -245,6 +206,20 @@ A --hook all >/dev/null
 check "hook all: only the consumer whose keys changed runs again" test ! -s "$STDIN_LOG"
 check "hook all: the changed one runs" has "$CALLS" "=REGISTRY_TOKEN=reg-all-2"
 unset BAKERS_VAULT_STATE
+
+# The file is bakers' format: `export`, matching quotes and a trailing `=` are read as bakers does.
+setup
+vault_box
+fake gh
+fake glab
+secret git "export BOX_GITLAB_TOKEN='gl-quoted=='" 'BOX_GITHUB_TOKEN="gh-double"'
+A git >/dev/null
+check "format: export and single quotes" has "$STDIN_LOG" "glab: gl-quoted=="
+check "format: double quotes" has "$STDIN_LOG" "gh: gh-double"
+
+# bakers' own keys are no consumer's: the conductors read the file themselves.
+setup
+check "claude is no consumer" bash -c "! bash '$SCRIPTS/vault-apply.sh' claude 2>/dev/null"
 
 # An unknown consumer fails.
 setup

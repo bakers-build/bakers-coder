@@ -2,8 +2,7 @@
 # The Coder dashboard's health items (README › Health), one line each:
 #   health conductor       the snapshot conductor-loop writes: unknown when older than 90s
 #   health conductor-loop  every 30s, `bakers oven status` of each ~/projects/* conductor checkout
-#   health conductor-once  one snapshot; first restarts each conductor a changed Claude token marked
-#                          (vault-apply.sh claude) once none of its run worktrees has a process in it
+#   health conductor-once  one snapshot
 #   health vault           the Vault Agent of a Vault box: signed in, the 32-day token limit, a dead secret-id
 #   health claude          the snapshot claude-loop writes: the agents' 5h/7d Claude usage, unknown after the loop's wait + 300s
 #   health claude-loop     every 300s, claude-once; Retry-After when longer, hourly for a token that cannot read usage
@@ -27,43 +26,13 @@ conductor() {
   if [ "$age" -gt 90 ]; then echo "unknown (no status for ${age}s)"; else cat "$f"; fi
 }
 
-# busy CHECKOUT: a process works in one of the checkout's run worktrees.
-busy() {
-  local cwd target
-  for cwd in "${PROC_ROOT:-/proc}"/[0-9]*/cwd; do
-    target=$(readlink "$cwd" 2>/dev/null) || continue
-    [[ "$target" == "$1/.bakers-worktrees/"* ]] && return 0
-  done
-  return 1
-}
-
-# restart_pending: a conductor takes the Claude token when it starts; bakers-conductors --restart
-# hands it over by conductors.sh's rule (isolated runs only). An offline one needs nothing.
-# Through bash by path, as install.sh: the upload makes it 0744 root and this loop runs as coder.
-restart_pending() {
-  local marker checkout status
-  for marker in "$dir"/restart-pending/*; do
-    [ -f "$marker" ] || continue
-    checkout=$(cat "$marker")
-    status=$(cd "$checkout" 2>/dev/null && timeout 20 bakers oven status 2>/dev/null | head -n 1 | cut -f2)
-    if [ "$status" != online ]; then
-      rm -f "$marker"
-    elif ! busy "$checkout" &&
-      timeout 120 bash "${BAKERS_CODER_BIN:-/usr/local/bin}/bakers-conductors" --restart "$checkout" </dev/null >/dev/null 2>&1; then
-      rm -f "$marker"
-    fi
-  done
-}
-
 conductor_once() {
   local config checkout status last parts=()
-  restart_pending
   for config in "$HOME"/projects/*/.bakers/project.config.js; do
     [ -f "$config" ] || continue
     checkout="${config%/.bakers/project.config.js}"
     status=$(cd "$checkout" && timeout 20 bakers oven status 2>/dev/null | head -n 1 | cut -f2)
     status="${status:-unknown}"
-    [ ! -f "$dir/restart-pending/$(basename "$checkout")" ] || status="$status (restart pending)"
     # The server refuses claims (e.g. HTTP 426, bakers too old) while oven status still says online.
     last=$(grep -E '"msg":"claims (refused by the server|accepted again)' "$checkout/.bakers/log.txt" 2>/dev/null | tail -n 1 |
       sed -n 's/.*"msg":"claims refused by the server: \(.*\)"}$/\1/p')
@@ -102,11 +71,12 @@ vault_item() {
   fi
 }
 
-# claude_token: the agents' token by conductors.sh's rule: the file vault-apply.sh writes on a
-# Vault box, else the parameter claude_oauth_token.
+# claude_token: the agents' token: CLAUDE_CODE_OAUTH_TOKEN of ~/.bakers/.bakers.env, which the
+# conductors read on a Vault box, else the parameter claude_oauth_token.
 claude_token() {
-  local file="$HOME/.config/bakers-coder/claude-token"
-  if [ -s "$file" ]; then cat "$file"; else printf '%s' "${BOX_CLAUDE_OAUTH_TOKEN:-}"; fi
+  local token
+  token=$(sed -n 's/^\(export  *\)\{0,1\}CLAUDE_CODE_OAUTH_TOKEN=//p' "$HOME/.bakers/.bakers.env" 2>/dev/null | tail -n 1 | tr -d "\"'")
+  printf '%s' "${token:-${BOX_CLAUDE_OAUTH_TOKEN:-}}"
 }
 
 # claude_line BODY_FILE: the display line of a usage answer: whole percentages, reset times in Berlin.
