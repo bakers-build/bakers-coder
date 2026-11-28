@@ -1,12 +1,12 @@
 name: image
 
 # Builds the base image and the workspace image on it, runs the smoke test in the result and pushes
-# both to ghcr.io/bakers-build: a merge to main as :main, a tag v<version> as :<version>. The job
-# summary shows the pushed digest, which the template's `image` variable takes
+# both to ghcr.io/bakers-build: next as :next, main as :main and :latest, a tag v<version> under
+# its own name. The job summary shows the pushed digest, which the template's `image` variable takes
 # (bakers-coder-ddev/README.md › Image).
 on:
   push:
-    branches: [main]
+    branches: [next, main]
     paths: ['bakers-coder-ddev/image/**', '.github/workflows/image.yml']
     tags: ['v*']
 
@@ -15,7 +15,7 @@ permissions:
   packages: write
 
 env:
-  TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'main' }}
+  TAG: ${{ github.ref_name }}
   BASE: ghcr.io/bakers-build/bakers-coder-ddev-base
   IMAGE: ghcr.io/bakers-build/bakers-coder-ddev
 
@@ -34,5 +34,7 @@ jobs:
       - run: docker build --build-arg "BASE_IMAGE=$BASE:$TAG" -t "$IMAGE:$TAG" bakers-coder-ddev/image
       - run: docker run --rm "$IMAGE:$TAG" /usr/local/share/bakers-coder/smoke.sh
       - run: docker push "$BASE:$TAG" && docker push "$IMAGE:$TAG"
+      - if: github.ref == 'refs/heads/main'
+        run: docker tag "$IMAGE:$TAG" "$IMAGE:latest" && docker push "$IMAGE:latest"
       - run: |
           echo "image = \"$IMAGE:$TAG@$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$TAG" | cut -d@ -f2)\"" | tee -a "$GITHUB_STEP_SUMMARY"
