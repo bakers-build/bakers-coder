@@ -5,7 +5,7 @@ name: test
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [next, main]
 
 permissions:
   contents: read
@@ -14,6 +14,11 @@ jobs:
   template:
     runs-on: ubuntu-24.04
     steps:
+      - name: main only takes a pull request from next
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          HEAD: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}
+        run: test "$HEAD" = "$GITHUB_REPOSITORY:next"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

@@ -48,14 +48,14 @@ update `auth/approle/role/<role>/secret-id`.
 
 ## Tools
 
-From the image, under `/usr/local`: `bakers`, `herdr`, `claude`, `codex`, `cursor-agent`, `gh`, `glab`, `cloudflared`, `frpc`, `vault`, `ss`, Playwright with Chromium (`PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`), Docker and DDEV. `/usr/local/bin` comes first on `PATH`, so copies an older home volume still holds in `~/.local/bin` or `~/.npm-global/bin` never win. Nothing updates on start (`DISABLE_AUTOUPDATER=1`); a version bump is a new image ([image README](../../images/bakers-coder/README.md)).
+From the image, under `/usr/local`: `bakers`, `herdr`, `claude`, `codex`, `cursor-agent`, `gh`, `glab`, `cloudflared`, `frpc`, `vault`, `ss`, Playwright with Chromium (`PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright`), Docker and DDEV. `/usr/local/bin` comes first on `PATH`, so copies an older home volume still holds in `~/.local/bin` or `~/.npm-global/bin` never win. Nothing updates on start (`DISABLE_AUTOUPDATER=1`); a version bump is a new image ([Image](#image)).
 
 Claude Code reads `/etc/claude-code/managed-settings.json` from the image: `DISABLE_AUTOUPDATER` and the `superpowers` plugin, and no marketplaces, since a managed marketplace blocks a project's marketplace of the same name from another source. A project brings its marketplaces in its own `.claude/settings.json`, by `https://` URL: the box has no SSH key.
 
 ## Prerequisites
 
 - A Coder deployment with a Docker host on amd64 that has the [Sysbox](https://github.com/nestybox/sysbox) runtime (`sysbox-runc`).
-- The image, built by this repository ([Image](#image)).
+- The image is public and the template pins it by digest ([Image](#image)).
 
 
 ## Variables
@@ -74,8 +74,9 @@ Claude Code reads `/etc/claude-code/managed-settings.json` from the image: `DISA
 
 `image/base` is Ubuntu 24.04 with Docker, Node and DDEV; `image/` adds the pinned tools (bakers,
 Claude Code, `gh`, `glab`, Vault, …). The workflow `image` builds both, runs the smoke test and
-pushes them to `ghcr.io/bakers-build/bakers-coder-ddev` (`:main`, or `:<version>` for a tag
-`v<version>`). Its summary prints the line for the `image` variable.
+pushes them to `ghcr.io/bakers-build/bakers-coder-ddev`: `next` as `:next`, `main` as `:main` and
+`:latest`, a tag `v<version>` as `:v<version>`. Its summary prints the line for the `image`
+variable.
 
 ## Git
 
