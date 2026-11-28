@@ -1,0 +1,19 @@
+╔═══════════════════════════════════════════════════════════════╗
+║                  Welcome to bakers-coder                      ║
+╚═══════════════════════════════════════════════════════════════╝
+
+This workspace is set up for Drupal development with ddev.
+
+🌐 PUBLISH YOUR PROJECT
+   Go to the coder project page and configure public access.
+
+📋 USEFUL COMMANDS
+   ddev coder-init    - Add coder-init to your project to handle auto-init.
+
+📚 MORE INFORMATION
+   - Projects: ~/projects/README.md
+   - ddev Documentation: https://ddev.readthedocs.io/
+   - Example config: ~/projects/.ddev/docker-compose.local.yaml.example
+
+Good luck with your project!
+

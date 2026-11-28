@@ -1,2 +1,5 @@
 # bakers-coder
-Coder workspace module for bakers.build: runs a Vault Agent with a supplied template
+
+Coder workspaces for bakers.build.
+
+- [bakers-coder-ddev](bakers-coder-ddev/README.md): a box with DDEV. It takes a Vault Agent template and knows no Vault path itself.

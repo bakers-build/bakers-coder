@@ -1,0 +1,25 @@
+name: test
+
+# The bakers-coder-ddev template: its start scripts and its Terraform rules
+# (bakers-coder-ddev/README.md › Tests).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  template:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - run: bash bakers-coder-ddev/template/tests/run.sh
